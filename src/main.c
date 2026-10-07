@@ -10,6 +10,7 @@
 #include "ir.h"
 #include "ir_generator.h"
 #include "interpreter.h"
+#include "backend.h"
 
 int main(int argc, char *argv[]) {
     /* 1 & 2: Compiler banner */
@@ -21,6 +22,9 @@ int main(int argc, char *argv[]) {
     /* Argument parsing */
     int dump_tokens = 0;
     int dump_ir = 0;
+    int dump_asm = 0;
+    int build_only = 0;
+    int run_interp = 0;
     const char *filepath = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -28,18 +32,24 @@ int main(int argc, char *argv[]) {
             dump_tokens = 1;
         } else if (strcmp(argv[i], "--ir") == 0) {
             dump_ir = 1;
+        } else if (strcmp(argv[i], "--asm") == 0) {
+            dump_asm = 1;
+        } else if (strcmp(argv[i], "--build") == 0) {
+            build_only = 1;
+        } else if (strcmp(argv[i], "--interp") == 0) {
+            run_interp = 1;
         } else if (argv[i][0] != '-' && filepath == NULL) {
             filepath = argv[i];
         } else {
             fprintf(stderr, "Error: Unknown or unexpected argument '%s'\n", argv[i]);
-            fprintf(stderr, "Usage: %s [--tokens] [--ir] <source_file.c>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--tokens] [--ir] [--asm] [--build] [--interp] <source_file.c>\n", argv[0]);
             return 1;
         }
     }
 
     if (!filepath) {
         fprintf(stderr, "Error: No input source file provided.\n");
-        fprintf(stderr, "Usage: %s [--tokens] [--ir] <source_file.c>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--tokens] [--ir] [--asm] [--build] [--interp] <source_file.c>\n", argv[0]);
         fprintf(stderr, "Example: %s examples/test.c\n", argv[0]);
         return 1;
     }
@@ -127,8 +137,31 @@ int main(int argc, char *argv[]) {
             printf("\n========================================\n");
             printf("IR Generation Complete: %s\n", filepath);
             printf("========================================\n");
-        } else {
-            printf("\n--- Beginning Program Execution ---\n\n");
+        } else if (dump_asm) {
+            printf("\n--- Generated x86-64 Assembly ---\n\n");
+            backend_emit_assembly(ir_prog, stdout);
+            ir_free(ir_prog);
+            printf("\n========================================\n");
+            printf("Assembly Generation Complete: %s\n", filepath);
+            printf("========================================\n");
+        } else if (build_only) {
+            printf("\n--- Compiling to Native Executable ---\n\n");
+            char out_exe[512];
+            snprintf(out_exe, sizeof(out_exe), "%s.exe", filepath);
+            BackendConfig cfg = backend_default_config();
+            int b_res = backend_compile_to_executable(ir_prog, out_exe, &cfg);
+            if (b_res != 0) {
+                fprintf(stderr, "Error: Native compilation failed with exit code %d\n", b_res);
+                exit_code = 1;
+            } else {
+                printf("Native binary produced: %s\n", out_exe);
+                printf("\n========================================\n");
+                printf("Build Complete: %s\n", out_exe);
+                printf("========================================\n");
+            }
+            ir_free(ir_prog);
+        } else if (run_interp) {
+            printf("\n--- Beginning Program Execution (Interpreter) ---\n\n");
             Interpreter *interp = interpreter_create(ir_prog);
             if (!interp) {
                 fprintf(stderr, "Error: Failed to initialize interpreter.\n");
@@ -150,6 +183,21 @@ int main(int argc, char *argv[]) {
                     exit_code = prog_exit_code;
                 }
                 interpreter_destroy(interp);
+            }
+            ir_free(ir_prog);
+        } else {
+            /* Default primary mode: Compile and execute natively */
+            printf("\n--- Beginning Native Program Execution ---\n\n");
+            fflush(stdout);
+            int prog_exit_code = 0;
+            BackendConfig cfg = backend_default_config();
+            int run_status = backend_compile_and_run(ir_prog, &prog_exit_code, &cfg);
+            if (run_status != 0) {
+                fprintf(stderr, "\nNative compilation or execution failed (status: %d).\n", run_status);
+                exit_code = 1;
+            } else {
+                printf("\n--- Native Execution Complete (exit code %d) ---\n", prog_exit_code);
+                exit_code = prog_exit_code;
             }
             ir_free(ir_prog);
         }

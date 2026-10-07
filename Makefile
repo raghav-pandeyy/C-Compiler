@@ -21,6 +21,7 @@ TEST_CONFORMANCE = $(BUILDDIR)/test_conformance.exe
 TEST_IR = $(BUILDDIR)/test_ir.exe
 TEST_IR_GEN = $(BUILDDIR)/test_ir_generation.exe
 TEST_INTERP = $(BUILDDIR)/test_interpreter.exe
+TEST_BACKEND = $(BUILDDIR)/test_backend.exe
 
 
 # Sources, Headers, and Objects
@@ -152,13 +153,24 @@ $(TEST_INTERP): tests/interpreter/test_interpreter.c $(BUILDDIR)/interpreter.o $
 	@if not exist $(BUILDDIR) mkdir $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $^
 
+# Build and run Native Backend test
+test_backend: $(TEST_BACKEND)
+	$(TEST_BACKEND)
+
+$(TEST_BACKEND): tests/backend/test_backend.c $(BUILDDIR)/backend.o $(BUILDDIR)/interpreter.o $(BUILDDIR)/ir_generator.o $(BUILDDIR)/ir.o $(BUILDDIR)/semantic.o $(BUILDDIR)/symbol_table.o $(BUILDDIR)/type_system.o $(BUILDDIR)/parser.o $(BUILDDIR)/ast.o $(BUILDDIR)/lexer.o $(BUILDDIR)/token.o
+	@if not exist $(BUILDDIR) mkdir $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $^
+
 # Clean target
 clean:
 	-cmd /c "if exist $(BUILDDIR)\*.o del /q /f $(BUILDDIR)\*.o"
 	-cmd /c "if exist $(BUILDDIR)\*.exe del /q /f $(BUILDDIR)\*.exe"
+	-cmd /c "if exist $(BUILDDIR)\*.tmp del /q /f $(BUILDDIR)\*.tmp"
+	-cmd /c "if exist $(BUILDDIR)\*.s del /q /f $(BUILDDIR)\*.s"
+	-cmd /c "if exist $(BUILDDIR)\*.c del /q /f $(BUILDDIR)\*.c"
 	-cmd /c "if exist $(TARGET) del /q /f $(TARGET)"
 	@echo Clean complete.
 
-.PHONY: all clean test_ast test_expressions test_statements test_program test_symbol_table test_scope_analysis test_type_system test_semantic_analyzer test_full_semantic test_io_semantics test_conformance test_ir test_ir_generation test_interpreter
+.PHONY: all clean test_ast test_expressions test_statements test_program test_symbol_table test_scope_analysis test_type_system test_semantic_analyzer test_full_semantic test_io_semantics test_conformance test_ir test_ir_generation test_interpreter test_backend
 
 
