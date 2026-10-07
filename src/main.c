@@ -7,6 +7,8 @@
 #include "ast.h"
 #include "symbol_table.h"
 #include "semantic.h"
+#include "ir.h"
+#include "ir_generator.h"
 
 int main(int argc, char *argv[]) {
     /* 1 & 2: Compiler banner */
@@ -17,23 +19,26 @@ int main(int argc, char *argv[]) {
 
     /* Argument parsing */
     int dump_tokens = 0;
+    int dump_ir = 0;
     const char *filepath = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--tokens") == 0 || strcmp(argv[i], "-v") == 0) {
             dump_tokens = 1;
+        } else if (strcmp(argv[i], "--ir") == 0) {
+            dump_ir = 1;
         } else if (argv[i][0] != '-' && filepath == NULL) {
             filepath = argv[i];
         } else {
             fprintf(stderr, "Error: Unknown or unexpected argument '%s'\n", argv[i]);
-            fprintf(stderr, "Usage: %s [--tokens] <source_file.c>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--tokens] [--ir] <source_file.c>\n", argv[0]);
             return 1;
         }
     }
 
     if (!filepath) {
         fprintf(stderr, "Error: No input source file provided.\n");
-        fprintf(stderr, "Usage: %s [--tokens] <source_file.c>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--tokens] [--ir] <source_file.c>\n", argv[0]);
         fprintf(stderr, "Example: %s examples/test.c\n", argv[0]);
         return 1;
     }
@@ -109,10 +114,24 @@ int main(int argc, char *argv[]) {
     int exit_code = 0;
     if (sem_errors == 0) {
         printf("--- Semantic Analysis Complete: 0 Errors Found ---\n");
-        printf("\n========================================\n");
-        printf("Compilation Successful: %s validated.\n", filepath);
-        printf("========================================\n");
-        exit_code = 0;
+
+        if (dump_ir) {
+            printf("\n--- Beginning Intermediate Representation (TAC) Generation ---\n\n");
+            IRProgram *ir_prog = ir_generate(ast, sem_ctx);
+            if (ir_prog) {
+                ir_print(ir_prog);
+                ir_free(ir_prog);
+            } else {
+                fprintf(stderr, "\nIR Generation Failed.\n");
+                exit_code = 1;
+            }
+        }
+
+        if (exit_code == 0) {
+            printf("\n========================================\n");
+            printf("Compilation Successful: %s validated.\n", filepath);
+            printf("========================================\n");
+        }
     } else {
         fprintf(stderr, "\nSemantic Analysis Failed: %d error(s) found.\n", sem_errors);
         exit_code = 1;

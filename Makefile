@@ -18,6 +18,8 @@ TEST_SEM = $(BUILDDIR)/test_semantic_analyzer.exe
 TEST_FULL = $(BUILDDIR)/test_full_semantic.exe
 TEST_IO = $(BUILDDIR)/test_io_semantics.exe
 TEST_CONFORMANCE = $(BUILDDIR)/test_conformance.exe
+TEST_IR = $(BUILDDIR)/test_ir.exe
+TEST_IR_GEN = $(BUILDDIR)/test_ir_generation.exe
 
 
 # Sources, Headers, and Objects
@@ -125,6 +127,22 @@ $(TEST_CONFORMANCE): tests/conformance/test_conformance_runner.c $(BUILDDIR)/sem
 	@if not exist $(BUILDDIR) mkdir $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $^
 
+# Build and run IR Unit tests
+test_ir: $(TEST_IR)
+	$(TEST_IR)
+
+$(TEST_IR): tests/ir/test_ir.c $(BUILDDIR)/ir.o $(BUILDDIR)/type_system.o $(BUILDDIR)/symbol_table.o $(BUILDDIR)/ast.o $(BUILDDIR)/token.o
+	@if not exist $(BUILDDIR) mkdir $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $^
+
+# Build and run AST to IR Generation tests
+test_ir_generation: $(TEST_IR_GEN)
+	$(TEST_IR_GEN)
+
+$(TEST_IR_GEN): tests/ir/test_ir_generation.c $(BUILDDIR)/ir_generator.o $(BUILDDIR)/ir.o $(BUILDDIR)/semantic.o $(BUILDDIR)/symbol_table.o $(BUILDDIR)/type_system.o $(BUILDDIR)/parser.o $(BUILDDIR)/ast.o $(BUILDDIR)/lexer.o $(BUILDDIR)/token.o
+	@if not exist $(BUILDDIR) mkdir $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $^
+
 # Clean target
 clean:
 	-cmd /c "if exist $(BUILDDIR)\*.o del /q /f $(BUILDDIR)\*.o"
@@ -132,6 +150,6 @@ clean:
 	-cmd /c "if exist $(TARGET) del /q /f $(TARGET)"
 	@echo Clean complete.
 
-.PHONY: all clean test_ast test_expressions test_statements test_program test_symbol_table test_scope_analysis test_type_system test_semantic_analyzer test_full_semantic test_io_semantics test_conformance
+.PHONY: all clean test_ast test_expressions test_statements test_program test_symbol_table test_scope_analysis test_type_system test_semantic_analyzer test_full_semantic test_io_semantics test_conformance test_ir test_ir_generation
 
 
