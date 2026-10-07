@@ -1,14 +1,14 @@
 # Compiler Architecture Specification
 
-This document details the front-end architecture for the C Compiler project based on the frozen **C Compiler Front-End Language & Semantic Specification (Version 1.0)**.
+This document details the complete system architecture for the C Compiler project based on the **C Compiler Language & Semantic Specification (Version 1.0)**.
 
-The scope of this implementation encompasses front-end compilation through semantic validation. Subsequent phases (Intermediate Representation, Optimization, and Target Code Generation) will consume the validated Abstract Syntax Tree (AST) and Symbol Table.
+The implementation encompasses the complete end-to-end compilation pipeline: lexical analysis, syntax parsing, AST construction, scoped symbol tables, semantic type checking, intermediate representation (Three-Address Code), runtime interpretation, and native x86-64 code generation and execution.
 
 ---
 
-## 1. Compiler Front-End Pipeline
+## 1. Compiler Pipeline
 
-The front-end pipeline follows a classical decoupled, multi-pass staged architecture:
+The compiler follows a classical decoupled, multi-pass staged architecture:
 
 ```
 +-------------------------------------------------------------+
@@ -74,9 +74,27 @@ The front-end pipeline follows a classical decoupled, multi-pass staged architec
                                |
                                v
 +-------------------------------------------------------------+
-|             Front-End Result / Validated AST                |
-|  - 0 Errors -> Compilation Successful                       |
-|  - Errors   -> Source-located diagnostics (Line:Col)        |
+|             Intermediate Representation (TAC)               |
+|                      (src/ir.c)                             |
+|  - Linear instruction sequence (TACProgram)                 |
+|  - Virtual registers (t0, t1, ...), labels (L0, L1, ...)    |
+|  - Binary ops, jumps, branches, calls, returns, param/arg   |
++-------------------------------------------------------------+
+                 |                           |
+                 v                           v
++---------------------------------+ +---------------------------------+
+|   IR Interpreter (Phase 3.2)    | |  Native x86-64 Backend (Ph 3.3) |
+|       (src/interpreter.c)       | |        (src/backend.c)          |
+|  - Call-stack virtual machine   | |  - Windows x64 ABI code gen     |
+|  - Direct instruction execution | |  - MinGW GCC assemble & link    |
+|  - Standard I/O emulation       | |  - Standalone PE (.exe) binary  |
++---------------------------------+ +---------------------------------+
+                 |                           |
+                 +-------------+-------------+
+                               |
+                               v
++-------------------------------------------------------------+
+|                        Program Output                       |
 +-------------------------------------------------------------+
 ```
 
@@ -158,3 +176,28 @@ The front-end pipeline follows a classical decoupled, multi-pass staged architec
   - `printf`: Verifies format string is a string literal, extracts specifiers (`%d`, `%f`, `%c`, `%s`), matches argument counts, and enforces strict argument types.
   - `scanf`: Verifies format string is a string literal, extracts specifiers (`%d`, `%f`, `%c`), matches destination counts, and enforces `&identifier` destination syntax and type compatibility.
   - Restricts the standalone address-of operator `&` exclusively to `scanf` destinations.
+
+### 2.9 Intermediate Representation (`include/ir.h`, `src/ir.c`)
+- **Responsibility**: Lowers the validated AST into a linear, three-address code (TAC) intermediate representation.
+- **Components**:
+  - Virtual registers (`t0`, `t1`, ...), branch labels (`L0`, `L1`, ...), and typed TAC operands (`TAC_OP_CONST_INT`, `TAC_OP_CONST_FLOAT`, `TAC_OP_CONST_CHAR`, `TAC_OP_STRING`, `TAC_OP_VAR`, `TAC_OP_TEMP`, `TAC_OP_LABEL`).
+  - Quadruple-style TAC instructions: arithmetic (`+`, `-`, `*`, `/`, `%`), relational (`==`, `!=`, `<`, `<=`, `>`, `>=`), logical (`!`), unconditional/conditional jumps (`JUMP`, `JUMP_IF_ZERO`, `JUMP_IF_NONZERO`), labels, memory/array access, function calls (`PARAM`, `CALL`), returns (`RETURN`), and I/O (`PRINTF`, `SCANF`).
+  - Flattened `TACProgram` list for linear execution and translation.
+
+### 2.10 Runtime Interpreter (`include/interpreter.h`, `src/interpreter.c`)
+- **Responsibility**: Executes TAC programs directly in an interpreted virtual machine environment.
+- **Architecture**:
+  - Activation record stack managing local variables, parameters, and virtual registers per call frame.
+  - Global variable and array storage.
+  - Emulation of standard I/O (`printf`, `scanf`) directly interacting with runtime streams.
+  - Dynamic type tagging (`INT`, `FLOAT`, `CHAR`, `STRING`) maintaining precision and type safety during execution.
+
+### 2.11 Native x86-64 Code Generation Backend (`include/backend.h`, `src/backend.c`)
+- **Responsibility**: Translates TAC intermediate representation into native x86-64 assembly and links standalone Windows PE executables.
+- **Architecture**:
+  - **Target ABI**: Microsoft x64 calling convention (`rcx`, `rdx`, `r8`, `r9` integer args, `xmm0`–`xmm3` floating-point args, 32-byte shadow space).
+  - **Syntax**: Intel syntax x86-64 assembly (`.intel_syntax noprefix`).
+  - **Stack Layout**: Deterministic 16-byte aligned stack frames allocating dedicated slots for locals, virtual registers, and spilled arguments.
+  - **I/O & CRT**: Emits assembly calls to C runtime functions (`printf`, `scanf`) for standard library operations.
+  - **Toolchain**: Invokes MinGW GCC (`gcc -O0`) to assemble generated `.s` and link standalone Windows `.exe` binaries.
+

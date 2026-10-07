@@ -1,220 +1,594 @@
-# C Compiler Front-End BY RAGHAV PANDEY 24BCE0290
+# C-Compiler
 
-A modular compiler front-end for a deliberately defined subset of the C programming language.
+A complete compiler for a defined subset of the C programming language, implemented from scratch in C. The compiler performs lexical analysis, recursive-descent parsing, Abstract Syntax Tree (AST) construction, scoped symbol-table and type-system analysis, semantic validation, Three-Address Code (TAC) Intermediate Representation generation, runtime interpretation, and native x86-64 code generation.
 
-The project implements the complete front-end pipeline:
-
-**Lexical Analysis → Parsing → AST → Symbol Table & Scope Analysis → Type Checking → Semantic Analysis**
-
-The compiler validates `.c` source files and reports lexical, syntax, and semantic errors according to a **project-defined language specification**.
-
-> **Project scope:** This repository implements a defined subset of C. It is a compiler front-end only and does not include intermediate representation, optimization, or backend code generation.
+The compiler provides two independent execution backends that consume the same validated IR: an in-process **IR Interpreter** (reference execution engine) and an **x86-64 Native Backend** that emits Intel-syntax assembly and interfaces with the MinGW-w64 toolchain to produce standalone Windows executables (`.exe`).
 
 ---
 
-## 1. Project Purpose & Scope
+## 1. Compiler Architecture
 
-The purpose of this project is to implement a complete front-end compiler pipeline that takes a `.c` source file, performs lexical analysis, parses it into an Abstract Syntax Tree (AST), constructs a scoped symbol table, and enforces comprehensive semantic type checking, control flow analysis, and I/O format verification.
+```
+                       C Source (.c)
+                             │
+                             ▼
+                      [ Lexical Analyzer ]
+                             │  Token Stream
+                             ▼
+                     [ Syntax Parser ]
+                             │  Abstract Syntax Tree (AST)
+                             ▼
+                 [ Symbol Table & Scopes ]
+                             │  Scoped Symbol Hierarchy
+                             ▼
+                    [ Semantic Analyzer ]
+                             │  Validated AST & Types
+                             ▼
+                   [ IR / TAC Generator ]
+                             │
+                             ▼
+                Three-Address Code (TAC / IR)
+                             │
+             ┌───────────────┴───────────────┐
+             ▼                               ▼
+   [ Runtime Interpreter ]         [ x86-64 Native Backend ]
+   (In-Process Execution)          (Intel Syntax Assembly)
+             │                               │
+             ▼                               ▼
+       Program Output               [ MinGW-w64 GCC ]
+                                    (Assembler & Linker)
+                                             │
+                                             ▼
+                                    Native Executable (.exe)
+                                             │
+                                             ▼
+                                       Program Output
+```
 
-> [!NOTE]
-> **Implementation Scope**
->
-> This project implements a defined subset of the C language based on the
-> **C Compiler Front-End Language & Semantic Specification v1.0**.
-> The supported language features, grammar, typing, scope rules, and semantic
-> validation requirements follow the specification provided in the project
-> documentation.
->
->
-> **Language Specification:** [C Compiler Front-End Language & Semantic Specification v1.0](./C_Compiler_Front_End_Language_Specification_v1.0.pdf)
-
+Both backends consume the exact same Three-Address Code intermediate representation. The interpreter provides immediate in-memory evaluation and execution isolation, while the native backend compiles the IR to machine assembly conforming to the Microsoft x64 ABI calling convention.
 
 ---
 
-## 2. Supported C Subset vs. Excluded Features
+## 2. Language Subset & Features
 
-### Supported Features
-- **Data Types**: `int` (signed 32-bit integer), `float` (single/double precision floating point), `char` (character), `void` (function return type only).
-- **Program Structure**: External declarations, `int main()` parameterless entry point, user-defined functions with typed parameters (`int`, `float`, `char`).
-- **Declarations & Variables**: Scalar variables with optional initializers, 1-D arrays with positive integer literal dimensions (`type name[N];`).
-- **Control Flow**: `if`, `if-else`, `while`, `do-while`, `for (init; cond; update)` with omitted condition support (`for(;;)`), `break`, `continue`, `return`.
-- **Operators & Expressions**:
-  - Primary: Identifiers, integer literals, float literals, char literals, string literals, parenthesized expressions.
-  - Postfix & Prefix: `++`, `--` (on modifiable `int`/`float` lvalues).
-  - Unary: `+`, `-`, `!` (logical NOT on booleans), `&` (strictly restricted to `scanf` destination notation).
-  - Casts: Explicit C-style casts `(int)`, `(float)`, `(char)`.
-  - Multiplicative & Additive: `*`, `/`, `%` (integers only), `+`, `-`.
-  - Relational & Equality: `<`, `>`, `<=`, `>=`, `==`, `!=` (produces internal boolean).
-  - Logical: `&&`, `||` (requires boolean operands).
-  - Assignment: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
-- **Type System & Conversions**:
-  - Implicit widening: `int` $\rightarrow$ `float` allowed.
-  - All other implicit cross-category conversions forbidden (e.g. `float` $\rightarrow$ `int`, `char` $\rightarrow$ `int`).
-  - Explicit casts permitted among `int`, `float`, and `char`.
-- **I/O Formatted Operations**:
-  - `printf`: format string with `%d`, `%f`, `%c`, `%s`, and escaped `%%`.
-  - `scanf`: format string with `%d`, `%f`, `%c` and `&identifier` destinations (`%s` is not supported in `scanf`).
-- **Scope & Symbol Management**: Global scope, function scopes, nested block scopes, and inner-block shadowing.
+The compiler targets a defined subset of the C programming language:
 
-### Intentionally Excluded Constructs
-Per the frozen specification baseline, the following features are unsupported and cleanly rejected:
-- General pointers and pointer arithmetic (the ampersand `&` is recognized *only* for `scanf` destinations).
-- Structs, unions, enums, and typedefs.
-- Multi-dimensional arrays (`int a[3][3]`).
-- Function pointers and variadic user functions.
+### Supported Language Features
+- **Data Types**: `int` (32-bit signed integer), `float` (single-precision IEEE 754), `char` (character), `void` (function return type).
+- **Program Structure**: Global variable declarations, external functions, parameterless `int main()` entry point.
+- **Functions & Recursion**: User-defined functions with typed parameters (`int`, `float`, `char`), mutual recursion, factorial, Fibonacci.
+- **Variables & Arrays**: Scalar variable declarations with optional initializers, 1D arrays with constant integer dimensions (`int arr[N];`), array indexing and assignment.
+- **Control Flow**: `if`, `if-else`, chained conditionals, `while`, `do-while`, `for (init; cond; update)` with omitted header elements, `break`, `continue`, `return`.
+- **Operators & Precedence**:
+  - Arithmetic: `+`, `-`, `*`, `/`, `%` (integer modulus).
+  - Unary: `+`, `-`, `!` (logical NOT).
+  - Increment / Decrement: Prefix and postfix `++` and `--`.
+  - Relational & Equality: `<`, `<=`, `>`, `>=`, `==`, `!=`.
+  - Logical with Short-Circuiting: `&&`, `||`.
+  - Compound Assignment: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
+  - Explicit Type Casts: `(int)`, `(float)`, `(char)`.
+- **Standard I/O**:
+  - `printf`: Format strings supporting `%d`, `%i`, `%f`, `%c`, `%s`, and escaped `%%`.
+  - `scanf`: Format strings supporting `%d`, `%i`, `%f`, `%c` with address-of destinations (`&identifier`).
+- **Scoping & Isolation**: Global scope, function scopes, nested block scopes, and inner-block variable shadowing.
+
+### Excluded Language Constructs
+To preserve a minimal and verifiable core, the following are cleanly rejected at parsing or semantic analysis:
+- General pointers and pointer arithmetic (`&` is permitted exclusively for `scanf` destinations).
+- Structs, unions, enums, and `typedef`.
+- Multi-dimensional arrays (`int a[M][N]`).
 - Dynamic memory allocation (`malloc`, `free`).
 - Preprocessor directives (`#include`, `#define`).
-- Hexadecimal, octal, binary, and scientific floating-point literals.
 
 ---
 
-## 3. Compiler Pipeline Architecture
+## 3. CLI Usage & Stage Inspection
 
+The compiler driver (`compiler.exe`) allows inspecting every major stage of the compilation pipeline:
+
+```bash
+# Build the compiler executable
+make
 ```
-C Source File (.c)
-       │
-       ▼
-[ Lexical Analyzer ]  ──────▶  Token Stream (include/token.h)
-(src/lexer.c)                  Tracks line/column, strips comments/whitespace
-       │
-       ▼
-[ Recursive Parser ]  ──────▶  Abstract Syntax Tree (include/ast.h)
-(src/parser.c)                 LL(1) predictive descent with 3-token lookahead
-       │
-       ▼
-[ Symbol Table & Scopes ] ──▶  Scope Tree & Symbol Signatures
-(src/symbol_table.c)           Nested scopes, declarations, predefined printf/scanf
-       │
-       ▼
-[ Semantic Type System ] ───▶  Type Rules & Cast Matrix
-(src/type_system.c)            Conversion checks, operator validity
-       │
-       ▼
-[ Semantic Analyzer ] ──────▶  Semantic Diagnostics & Validated AST
-(src/semantic.c)               Checks SEM-01 through SEM-20, I/O formats, ampersand
-       │
-       ▼
-Compilation Summary / Result
+
+### Command-Line Modes
+
+| Command | Action / Stage Output |
+| :--- | :--- |
+| `.\compiler.exe <file.c>` | **Default**: Full pipeline $\rightarrow$ Native compilation $\rightarrow$ Native execution |
+| `.\compiler.exe --tokens <file.c>` | Displays the lexical token stream |
+| `.\compiler.exe --ast <file.c>` | Displays the constructed Abstract Syntax Tree |
+| `.\compiler.exe --symbols <file.c>` | Displays the scoped symbol table and hierarchy |
+| `.\compiler.exe --semantic <file.c>` | Runs semantic analysis and reports diagnostics |
+| `.\compiler.exe --ir <file.c>` | Displays generated Three-Address Code (TAC) |
+| `.\compiler.exe --asm <file.c>` | Generates and displays native x86-64 assembly in Intel syntax |
+| `.\compiler.exe --build <file.c>` | Compiles to native executable (`<file>.exe`) without executing |
+| `.\compiler.exe --interp <file.c>` | Executes the program using the Phase 3.2 IR interpreter |
+
+---
+
+## 4. End-to-End Pipeline Demonstration
+
+Using the reference conformance program [`examples/test.c`](file:///c:/Users/Lenovo/Desktop/C-Compiler/examples/test.c):
+
+### Source Code (`examples/test.c`)
+```c
+int sum(int a, int b) {
+    return a + b;
+}
+
+int main() {
+    int values[5];
+    int i;
+    int total = 0;
+
+    for (i = 0; i < 5; i++) {
+        values[i] = i * 10;
+        total += values[i];
+    }
+
+    printf("total = %d\n", total);
+    return 0;
+}
+```
+
+### 1. Lexical Analysis (`--tokens`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --tokens examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+
+--- Lexical Analysis ---
+
+Token(TOKEN_INT, "int", line: 6, col: 1)
+Token(TOKEN_IDENTIFIER, "sum", line: 6, col: 5)
+Token(TOKEN_LEFT_PAREN, "(", line: 6, col: 8)
+Token(TOKEN_INT, "int", line: 6, col: 9)
+Token(TOKEN_IDENTIFIER, "a", line: 6, col: 13)
+Token(TOKEN_COMMA, ",", line: 6, col: 14)
+Token(TOKEN_INT, "int", line: 6, col: 16)
+Token(TOKEN_IDENTIFIER, "b", line: 6, col: 20)
+Token(TOKEN_RIGHT_PAREN, ")", line: 6, col: 21)
+Token(TOKEN_LEFT_BRACE, "{", line: 6, col: 23)
+Token(TOKEN_RETURN, "return", line: 7, col: 5)
+Token(TOKEN_IDENTIFIER, "a", line: 7, col: 12)
+Token(TOKEN_PLUS, "+", line: 7, col: 14)
+Token(TOKEN_IDENTIFIER, "b", line: 7, col: 16)
+Token(TOKEN_SEMICOLON, ";", line: 7, col: 17)
+Token(TOKEN_RIGHT_BRACE, "}", line: 8, col: 1)
+...
+Token(TOKEN_EOF, "", line: 23, col: 1)
+
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+```
+
+### 2. Abstract Syntax Tree (`--ast`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --ast examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+
+--- Abstract Syntax Tree ---
+
+Program (line: 6, col: 1, count: 2)
+  Function: sum -> int (params: 2, line: 6, col: 1)
+    Param: int a
+    Param: int b
+    Body:
+      Block (statements: 1, line: 6, col: 23)
+        Return (line: 7, col: 5)
+          BinaryExpr: TOKEN_PLUS (line: 7, col: 14)
+            Left:
+              Identifier: a (line: 7, col: 12)
+            Right:
+              Identifier: b (line: 7, col: 16)
+  Function: main -> int (params: 0, line: 10, col: 1)
+    Body:
+      Block (statements: 6, line: 10, col: 12)
+        Declaration: int values[5] (line: 11, col: 9)
+        Declaration: int i (line: 12, col: 9)
+        Declaration: int total (line: 13, col: 9)
+          Initializer:
+            Literal: 0 (int, raw: "0", line: 13, col: 17)
+        For (line: 15, col: 5)
+          Init:
+            Assignment: TOKEN_ASSIGN (line: 15, col: 12)
+              Left:
+                Identifier: i (line: 15, col: 10)
+              Right:
+                Literal: 0 (int, raw: "0", line: 15, col: 14)
+          Condition:
+            BinaryExpr: TOKEN_LESS (line: 15, col: 19)
+              Left:
+                Identifier: i (line: 15, col: 17)
+              Right:
+                Literal: 5 (int, raw: "5", line: 15, col: 21)
+          Update:
+            UnaryExpr: TOKEN_INCREMENT (postfix: 1, line: 15, col: 25)
+              Operand:
+                Identifier: i (line: 15, col: 24)
+          Body:
+            Block (statements: 2, line: 15, col: 29)
+              Assignment: TOKEN_ASSIGN (line: 16, col: 19)
+                Left:
+                  ArrayAccess (line: 16, col: 9)
+                    Array:
+                      Identifier: values (line: 16, col: 9)
+                    Index:
+                      Identifier: i (line: 16, col: 16)
+                Right:
+                  BinaryExpr: TOKEN_MULTIPLY (line: 16, col: 23)
+                    Left:
+                      Identifier: i (line: 16, col: 21)
+                    Right:
+                      Literal: 10 (int, raw: "10", line: 16, col: 25)
+              Assignment: TOKEN_PLUS_ASSIGN (line: 17, col: 15)
+                Left:
+                  Identifier: total (line: 17, col: 9)
+                Right:
+                  ArrayAccess (line: 17, col: 18)
+                    Array:
+                      Identifier: values (line: 17, col: 18)
+                    Index:
+                      Identifier: i (line: 17, col: 25)
+        Call: printf (args: 2, line: 20, col: 5)
+          Literal: "total = %d\n" (string, raw: ""total = %d\n"", line: 20, col: 12)
+          Identifier: total (line: 20, col: 28)
+        Return (line: 21, col: 5)
+          Literal: 0 (int, raw: "0", line: 21, col: 12)
+
+--- Abstract Syntax Tree Complete ---
+```
+
+### 3. Symbol Table / Scopes (`--symbols`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --symbols examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+
+--- Symbol Table / Scope Information ---
+
+Scope [Global: 'global', level: 0, symbols: 4]:
+  - predefined function printf(format: char) -> int (line: 0, col: 0)
+  - predefined function scanf(format: char) -> int (line: 0, col: 0)
+  - function sum(a: int, b: int) -> int (line: 6, col: 1)
+  - function main() -> int (line: 10, col: 1)
+  Scope [Function: 'sum', level: 1, symbols: 2]:
+    - parameter a : int (line: 6, col: 1)
+    - parameter b : int (line: 6, col: 1)
+  Scope [Function: 'main', level: 1, symbols: 3]:
+    - array values[5] : int (line: 11, col: 9)
+    - variable i : int (line: 12, col: 9)
+    - variable total : int (line: 13, col: 9)
+    Scope [Block: 'block', level: 2, symbols: 0]:
+
+--- Symbol Table Construction Complete ---
+```
+
+### 4. Semantic Analysis (`--semantic`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --semantic examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+
+--- Semantic Analysis ---
+--- Semantic Analysis Complete: 0 Errors Found ---
+```
+
+### 5. Three-Address Code (`--ir`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --ir examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+--- Semantic Analysis Complete: 0 Errors Found ---
+
+--- Three-Address Code (TAC) ---
+
+FUNCTION __global_init:
+    RETURN
+
+FUNCTION sum:
+    PARAM a
+    PARAM b
+    t0 = a + b
+    RETURN t0
+
+FUNCTION main:
+    DECL_ARRAY values, 5
+    DECL i
+    DECL total
+    total = 0
+    i = 0
+L0:
+    t1 = i < 5
+    if t1 goto L1
+    goto L3
+L1:
+    t2 = i * 10
+    values[i] = t2
+    t3 = values[i]
+    t4 = total + t3
+    total = t4
+L2:
+    t5 = i
+    t6 = i + 1
+    i = t6
+    goto L0
+L3:
+    PRINTF "total = %d\n", total
+    RETURN 0
+
+--- IR Generation Complete ---
+```
+
+### 6. Native x86-64 Assembly (`--asm`)
+```assembly
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --asm examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+--- Semantic Analysis Complete: 0 Errors Found ---
+
+--- Native x86-64 Assembly ---
+
+    .intel_syntax noprefix
+    .section .rdata,"dr"
+.LC_str_0:
+    .byte 116, 111, 116, 97, 108, 32, 61, 32, 37, 100, 10, 0
+    .text
+
+    .globl sum
+sum:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 48
+    mov DWORD PTR [rbp + 16], ecx
+    mov DWORD PTR [rbp + 24], edx
+    mov eax, DWORD PTR [rbp + 16]
+    mov edx, DWORD PTR [rbp + 24]
+    add eax, edx
+    mov DWORD PTR [rbp - 8], eax
+    mov eax, DWORD PTR [rbp - 8]
+    jmp .sum_epilogue
+.sum_epilogue:
+    mov rsp, rbp
+    pop rbp
+    ret
+
+    .globl main
+main:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 128
+    call __global_init
+    mov eax, 0
+    mov DWORD PTR [rbp - 40], eax
+    mov eax, 0
+    mov DWORD PTR [rbp - 32], eax
+.main_L0:
+    mov eax, DWORD PTR [rbp - 32]
+    mov edx, 5
+    cmp eax, edx
+    setl al
+    movzx eax, al
+    mov DWORD PTR [rbp - 48], eax
+    mov eax, DWORD PTR [rbp - 48]
+    cmp eax, 0
+    jne .main_L1
+    jmp .main_L3
+.main_L1:
+    mov eax, DWORD PTR [rbp - 32]
+    mov edx, 10
+    imul eax, edx
+    mov DWORD PTR [rbp - 56], eax
+    mov eax, DWORD PTR [rbp - 32]
+    movsxd rax, eax
+    lea rcx, [rbp - 24]
+    mov edx, DWORD PTR [rbp - 56]
+    mov DWORD PTR [rcx + rax * 4], edx
+    ...
+.main_L3:
+    lea rcx, [rip + .LC_str_0]
+    mov edx, DWORD PTR [rbp - 40]
+    call printf
+    mov eax, 0
+    jmp .main_epilogue
+.main_epilogue:
+    mov rsp, rbp
+    pop rbp
+    ret
+
+--- Assembly Generation Complete ---
+```
+
+### 7. Interpreter Execution (`--interp`)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe --interp examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+--- Semantic Analysis Complete: 0 Errors Found ---
+
+--- Interpreter Execution ---
+
+total = 100
+
+--- Program Execution Complete (exit code 0) ---
+```
+
+### 8. Native Execution (Default)
+```text
+PS C:\Users\Lenovo\Desktop\C-Compiler> .\compiler.exe examples/test.c
+========================
+        C-Compiler
+========================
+
+Source file: examples/test.c
+--- Lexical Analysis Complete: 78 tokens, 0 errors ---
+--- Syntax Analysis Complete: Valid AST Constructed ---
+--- Semantic Analysis Complete: 0 Errors Found ---
+
+--- Native Program Execution ---
+
+total = 100
+
+--- Native Execution Complete (exit code 0) ---
 ```
 
 ---
 
-## 4. Project Directory Structure
+## 5. Build and Toolchain Configuration
+
+### Requirements
+- **Host & Target OS**: Windows 10/11 (64-bit x86-64).
+- **C Implementation Standard**: C99 (`-Wall -Wextra -std=c99`).
+- **Toolchain**: MinGW-w64 GCC (`x86_64-w64-mingw32-gcc` v6.3.0 or higher).
+- **Build Utility**: GNU Make (`make` or `mingw32-make`).
+
+### Build Commands
+```bash
+# Clean compilation artifacts
+make clean
+
+# Build the main compiler binary
+make all
+```
+
+---
+
+## 6. Project Structure
 
 ```
 C-Compiler/
-├── src/                          # Front-end implementation sources
-│   ├── main.c                    # CLI driver and pipeline orchestrator
-│   ├── token.c                   # Token structures and diagnostics
-│   ├── lexer.c                   # Lexical scanner
-│   ├── ast.c                     # AST nodes and allocation
-│   ├── parser.c                  # Recursive descent syntax parser
-│   ├── symbol_table.c            # Scoped symbol tables
-│   ├── type_system.c             # Semantic type rules and conversion matrices
-│   └── semantic.c                # Full semantic analyzer, I/O checks, SEM-01..SEM-20
-│
 ├── include/                      # Public module headers
-│   ├── token.h
-│   ├── lexer.h
-│   ├── ast.h
-│   ├── parser.h
-│   ├── symbol_table.h
-│   ├── type_system.h
-│   └── semantic.h
+│   ├── token.h                   # Lexical token definitions
+│   ├── lexer.h                   # Lexical scanner interface
+│   ├── ast.h                     # AST nodes, constructors, and pretty-printer
+│   ├── parser.h                  # Recursive descent syntax parser
+│   ├── symbol_table.h            # Scoped symbol tables and scope visualization
+│   ├── type_system.h             # Semantic type rules and conversion matrices
+│   ├── semantic.h                # Semantic analysis and diagnostic contexts
+│   ├── ir.h                      # Three-Address Code (TAC) data structures
+│   ├── ir_generator.h            # AST to TAC lowering engine
+│   ├── interpreter.h             # Runtime interpreter interface
+│   └── backend.h                 # x86-64 native code generator interface
+│
+├── src/                          # Compiler source code
+│   ├── main.c                    # Multi-stage CLI driver
+│   ├── token.c                   # Token stringification and diagnostics
+│   ├── lexer.c                   # Lexical scanner implementation
+│   ├── ast.c                     # AST node allocation and ast_print
+│   ├── parser.c                  # Recursive descent parser implementation
+│   ├── symbol_table.c            # Scoped symbol table and scope_print
+│   ├── type_system.c             # Type rules and conversions
+│   ├── semantic.c                # Full semantic analyzer and I/O checks
+│   ├── ir.c                      # IRProgram and instruction lifecycle
+│   ├── ir_generator.c            # AST -> TAC lowering implementation
+│   ├── interpreter.c             # Phase 3.2 execution engine implementation
+│   └── backend.c                 # Phase 3.3 x86-64 code generator implementation
 │
 ├── tests/                        # Verification and test suites
-│   ├── lexer/                    # Lexer test inputs and expected outputs
-│   ├── parser/                   # AST, expression, statement, and program parser tests
-│   ├── semantic/                 # Symbol table, scope, type, analyzer, and I/O tests
-│   └── conformance/              # 66-program end-to-end conformance test suite
-│       ├── valid/                # 25 valid programs covering all features
-│       ├── invalid/              # 20 semantic (SEM-01..20) + 8 syntax error programs
-│       ├── unsupported/          # 13 programs testing explicitly excluded features
-│       └── test_conformance_runner.c # Automated conformance test harness
+│   ├── lexer/                    # Lexer test fixtures
+│   ├── parser/                   # AST, expressions, statements, program parser tests
+│   ├── semantic/                 # Symbol table, scope, type, and semantic tests
+│   ├── conformance/              # 66-program end-to-end conformance suite
+│   ├── ir/                       # IR data structures and lowering tests
+│   ├── interpreter/              # Interpreter execution tests
+│   └── backend/                  # Native code generation and equivalence tests
 │
 ├── examples/
-│   └── test.c                    # Specification conformance sample (Section 28.1)
+│   └── test.c                    # Reference conformance program (Section 28.1)
 │
-├── docs/                         # Specifications and documentation
-│   ├── architecture.md           # Architectural module breakdown
-│   ├── semantic_rules.md         # Complete semantic type and diagnostic catalogue
-│   └── testing.md                # Test execution guide and test suite breakdown
+├── docs/                         # Architecture and design specifications
+│   ├── architecture.md           # Front-end pipeline architecture
+│   ├── semantic_rules.md         # Semantic rules catalogue (SEM-01 .. SEM-20)
+│   ├── testing.md                # Verification methodology
+│   ├── ir_design.md              # Intermediate representation specification (Phase 3.1)
+│   ├── interpreter_design.md     # Runtime interpreter specification (Phase 3.2)
+│   └── backend_design.md         # Native code generation specification (Phase 3.3)
 │
-├── build/                        # Object files and test binaries
-├── Makefile                      # GNU Make build script (warning-free with -Wall -Wextra -std=c99)
-├── README.md                     # Project overview and usage
-├── LICENSE                       # MIT License
-└── .gitignore                    # Git artifact exclusions
+├── build/                        # Build artifacts and compiled test runners
+├── Makefile                      # Warning-free Makefile (-Wall -Wextra -std=c99)
+└── README.md                     # Project documentation
 ```
 
 ---
 
-## 5. Build and Execution Instructions
+## 7. Verification & Test Suite Summary
 
-### Prerequisites
-- GCC / MinGW C Compiler with C99 support
-- GNU Make (`make` or `mingw32-make`)
-- Windows / Linux / macOS compatible shell
+The compiler includes an extensive test harness containing **15 test suites** and **429 total tests**, all passing with a 100% success rate:
 
-### Building the Compiler
 ```bash
-make clean
-make
+# Run individual test suites
+make test_ast                 # AST node tests (1/1 passed)
+make test_expressions         # Expression parser tests (49/49 passed)
+make test_statements          # Statement parser tests (42/42 passed)
+make test_program             # Program parser tests (14/14 passed)
+make test_symbol_table        # Symbol table unit tests (11/11 passed)
+make test_scope_analysis      # Scope analysis tests (5/5 passed)
+make test_type_system         # Type system rule tests (22/22 passed)
+make test_semantic_analyzer   # Semantic analyzer tests (29/29 passed)
+make test_full_semantic       # Full semantic integration tests (2/2 passed)
+make test_io_semantics        # printf/scanf semantic tests (33/33 passed)
+make test_conformance         # End-to-end conformance suite (66/66 passed)
+make test_ir                  # IR unit tests (21/21 passed)
+make test_ir_generation       # AST -> TAC lowering tests (54/54 passed)
+make test_interpreter         # IR interpreter execution tests (40/40 passed)
+make test_backend             # Native x86-64 backend tests (40/40 passed)
 ```
-Produces `compiler.exe` (or `compiler` on Unix).
 
-### Running the Compiler
-```bash
-# Basic invocation
-./compiler.exe examples/test.c
-
-# Verbose mode with raw token stream display
-./compiler.exe --tokens examples/test.c
-```
-
-### Expected Output for `examples/test.c`
-```text
-========================================
-        C Compiler Front-End
-  Frozen Specification Version 1.0
-========================================
-
-Source file: examples/test.c
---- Beginning Lexical Analysis ---
---- Lexical Analysis Complete ---
-Total tokens: 78, Lexical errors: 0
-
---- Beginning Syntax Analysis ---
---- Syntax Analysis Complete: Valid AST Constructed ---
-
---- Beginning Semantic Analysis ---
---- Semantic Analysis Complete: 0 Errors Found ---
-
-========================================
-Compilation Successful: examples/test.c validated.
-========================================
-```
+| Phase | Test Suite | Executable Target | Tests Passed | Pass Rate |
+| :--- | :--- | :--- | :---: | :---: |
+| Phase 2 | AST Unit Tests | `make test_ast` | 1 / 1 | 100.0% |
+| Phase 2 | Expression Parser Tests | `make test_expressions` | 49 / 49 | 100.0% |
+| Phase 2 | Statement Parser Tests | `make test_statements` | 42 / 42 | 100.0% |
+| Phase 2 | Program Parser Tests | `make test_program` | 14 / 14 | 100.0% |
+| Phase 2 | Symbol Table Tests | `make test_symbol_table` | 11 / 11 | 100.0% |
+| Phase 2 | Scope Analysis Tests | `make test_scope_analysis` | 5 / 5 | 100.0% |
+| Phase 2 | Type System Tests | `make test_type_system` | 22 / 22 | 100.0% |
+| Phase 2 | Semantic Analyzer Tests | `make test_semantic_analyzer` | 29 / 29 | 100.0% |
+| Phase 2 | Full Semantic Integration | `make test_full_semantic` | 2 / 2 | 100.0% |
+| Phase 2 | I/O Semantic Checking | `make test_io_semantics` | 33 / 33 | 100.0% |
+| Phase 2 | End-to-End Conformance | `make test_conformance` | 66 / 66 | 100.0% |
+| Phase 3.1 | IR Data Structure Tests | `make test_ir` | 21 / 21 | 100.0% |
+| Phase 3.1 | AST $\rightarrow$ IR Lowering Tests | `make test_ir_generation` | 54 / 54 | 100.0% |
+| Phase 3.2 | Interpreter Execution Tests | `make test_interpreter` | 40 / 40 | 100.0% |
+| Phase 3.3 | Native Code Generation Tests| `make test_backend` | 40 / 40 | 100.0% |
+| **Total** | **All Verification Suites** | | **429 / 429** | **100.0%** |
 
 ---
 
-## 6. Testing
+## 8. License
 
-Run all unit, integration, and conformance test suites:
-
-```bash
-# Complete Conformance Test Suite (66 end-to-end programs)
-make test_conformance
-
-# Regression Suites
-make test_ast
-make test_expressions
-make test_statements
-make test_program
-make test_symbol_table
-make test_scope_analysis
-make test_type_system
-make test_semantic_analyzer
-make test_full_semantic
-make test_io_semantics
-```
-All tests compile and run with 100% pass rates.
+This project is licensed under the MIT License.

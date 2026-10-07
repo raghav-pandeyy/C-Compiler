@@ -140,3 +140,9 @@ Verifies that features excluded by the frozen specification are rejected cleanly
 | `make test_full_semantic` | Pipeline Feature Integration | 2 / 2 | 100% |
 | `make test_io_semantics` | Printf / Scanf / Ampersand Suite | 33 / 33 | 100% |
 | `make test_conformance` | End-to-End Conformance Test Suite | 66 / 66 | 100% |
+| `make test_ir` | IR Data Structure Tests | 21 / 21 | 100% |
+| `make test_ir_generation` | AST $\rightarrow$ TAC Lowering Tests | 54 / 54 | 100% |
+| `make test_interpreter` | IR Interpreter Execution Tests | 40 / 40 | 100% |
+| `make test_backend` | Native x86-64 Backend & Execution Tests | 40 / 40 | 100% |
+| **Total** | **All 15 Verification Suites** | **429 / 429** | **100.0%** |
+
