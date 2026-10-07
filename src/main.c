@@ -9,6 +9,7 @@
 #include "semantic.h"
 #include "ir.h"
 #include "ir_generator.h"
+#include "interpreter.h"
 
 int main(int argc, char *argv[]) {
     /* 1 & 2: Compiler banner */
@@ -115,22 +116,42 @@ int main(int argc, char *argv[]) {
     if (sem_errors == 0) {
         printf("--- Semantic Analysis Complete: 0 Errors Found ---\n");
 
-        if (dump_ir) {
-            printf("\n--- Beginning Intermediate Representation (TAC) Generation ---\n\n");
-            IRProgram *ir_prog = ir_generate(ast, sem_ctx);
-            if (ir_prog) {
-                ir_print(ir_prog);
-                ir_free(ir_prog);
-            } else {
-                fprintf(stderr, "\nIR Generation Failed.\n");
-                exit_code = 1;
-            }
-        }
-
-        if (exit_code == 0) {
+        IRProgram *ir_prog = ir_generate(ast, sem_ctx);
+        if (!ir_prog) {
+            fprintf(stderr, "\nIR Generation Failed.\n");
+            exit_code = 1;
+        } else if (dump_ir) {
+            printf("\n--- Intermediate Representation (TAC) ---\n\n");
+            ir_print(ir_prog);
+            ir_free(ir_prog);
             printf("\n========================================\n");
-            printf("Compilation Successful: %s validated.\n", filepath);
+            printf("IR Generation Complete: %s\n", filepath);
             printf("========================================\n");
+        } else {
+            printf("\n--- Beginning Program Execution ---\n\n");
+            Interpreter *interp = interpreter_create(ir_prog);
+            if (!interp) {
+                fprintf(stderr, "Error: Failed to initialize interpreter.\n");
+                exit_code = 1;
+            } else {
+                int prog_exit_code = 0;
+                int run_status = interpreter_run(interp, &prog_exit_code);
+                if (run_status != 0) {
+                    const RuntimeError *err = interpreter_get_error(interp);
+                    if (err) {
+                        fprintf(stderr, "\nRuntime Error at line %d, col %d: %s\n",
+                                err->line, err->column, err->message);
+                    } else {
+                        fprintf(stderr, "\nRuntime Error during execution.\n");
+                    }
+                    exit_code = 1;
+                } else {
+                    printf("\n--- Program Execution Complete (exit code %d) ---\n", prog_exit_code);
+                    exit_code = prog_exit_code;
+                }
+                interpreter_destroy(interp);
+            }
+            ir_free(ir_prog);
         }
     } else {
         fprintf(stderr, "\nSemantic Analysis Failed: %d error(s) found.\n", sem_errors);
