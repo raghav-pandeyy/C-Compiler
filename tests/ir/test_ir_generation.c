@@ -994,6 +994,254 @@ int main(void) {
         if (p) ir_free(p);
     }
 
+    /* Test 49: Short-Circuit Branching Skips Side-Effecting Calls */
+    {
+        const char *src =
+            "int probe() { return 1; }\n"
+            "int main() {\n"
+            "    int a = 0;\n"
+            "    if ((a != 0) && (probe() != 0)) {\n"
+            "        return 1;\n"
+            "    }\n"
+            "    return 0;\n"
+            "}\n";
+        IRProgram *p = compile_to_ir(src);
+        IRFunction *f = find_ir_func(p, "main");
+        int ok = (p != NULL && f != NULL);
+        if (ok) {
+            /*
+             * Verify structure:
+             * 1. NE test (a != 0) -> temp t_cond
+             * 2. BRANCH_FALSE temp, L_false
+             * 3. (Side effect) CALL probe
+             * 4. L_false:
+             */
+            int branch_idx = -1;
+            int call_idx = -1;
+            int label_false_idx = -1;
+            int false_lbl_id = -1;
+
+            for (int i = 0; i < f->instruction_count; i++) {
+                if (f->instructions[i]->opcode == IR_BRANCH_FALSE && branch_idx == -1) {
+                    branch_idx = i;
+                    false_lbl_id = f->instructions[i]->src2.label_id;
+                }
+                if (f->instructions[i]->opcode == IR_CALL &&
+                    strcmp(f->instructions[i]->src1.func.name, "probe") == 0) {
+                    call_idx = i;
+                }
+                if (f->instructions[i]->opcode == IR_LABEL &&
+                    f->instructions[i]->dst.label_id == false_lbl_id) {
+                    label_false_idx = i;
+                }
+            }
+            ok = (branch_idx != -1 && call_idx != -1 && label_false_idx != -1 &&
+                  branch_idx < call_idx && call_idx < label_false_idx);
+        }
+        assert_test(ok, "49. Short-Circuit Branching Skips Side-Effecting Calls");
+        if (p) ir_free(p);
+    }
+
+    /* Test 50: Deterministic Multi-Run Lowering Repeatability */
+    {
+        const char *src =
+            "int g = 100;\n"
+            "int calc(int x, int y) { int z = x + y * 2; return z; }\n"
+            "int main() {\n"
+            "    int sum = 0;\n"
+            "    int i;\n"
+            "    for (i = 0; i < 5; i++) { sum += calc(i, g); }\n"
+            "    return sum;\n"
+            "}\n";
+
+        Lexer *lex1 = lexer_create_from_string(src, "run1.c");
+        Parser *p1 = parser_create(lex1);
+        ASTNode *ast1 = parser_parse_program(p1);
+        SemanticContext *ctx1 = semantic_context_create();
+        semantic_analyze(ctx1, ast1);
+        IRProgram *ir1 = ir_generate(ast1, ctx1);
+
+        IRProgram *ir2 = ir_generate(ast1, ctx1);
+
+        int ok = (ir1 != NULL && ir2 != NULL &&
+                  ir1->function_count == ir2->function_count &&
+                  ir1->global_count == ir2->global_count &&
+                  ir1->string_count == ir2->string_count);
+
+        if (ok) {
+            for (int f = 0; f < ir1->function_count && ok; f++) {
+                IRFunction *fn1 = ir1->functions[f];
+                IRFunction *fn2 = ir2->functions[f];
+                if (fn1->instruction_count != fn2->instruction_count) {
+                    ok = 0;
+                    break;
+                }
+                for (int i = 0; i < fn1->instruction_count && ok; i++) {
+                    IRInstruction *i1 = fn1->instructions[i];
+                    IRInstruction *i2 = fn2->instructions[i];
+                    if (i1->opcode != i2->opcode ||
+                        i1->dst.kind != i2->dst.kind ||
+                        i1->src1.kind != i2->src1.kind ||
+                        i1->src2.kind != i2->src2.kind) {
+                        ok = 0;
+                    }
+                    if (i1->dst.kind == IR_OPERAND_TEMP && i1->dst.temp_id != i2->dst.temp_id) ok = 0;
+                    if (i1->dst.kind == IR_OPERAND_LABEL && i1->dst.label_id != i2->dst.label_id) ok = 0;
+                    if (i1->src1.kind == IR_OPERAND_TEMP && i1->src1.temp_id != i2->src1.temp_id) ok = 0;
+                    if (i1->src2.kind == IR_OPERAND_TEMP && i1->src2.temp_id != i2->src2.temp_id) ok = 0;
+                }
+            }
+        }
+
+        assert_test(ok, "50. Deterministic Multi-Run Lowering Repeatability");
+
+        if (ir1) ir_free(ir1);
+        if (ir2) ir_free(ir2);
+        semantic_context_destroy(ctx1);
+        ast_free(ast1);
+        parser_destroy(p1);
+        lexer_destroy(lex1);
+    }
+
+    /* Test 51: Nested Function Call Evaluation & Param Ordering */
+    {
+        const char *src =
+            "int add(int a, int b) { return a + b; }\n"
+            "int main() { return add(add(1, 2), add(3, 4)); }\n";
+        IRProgram *p = compile_to_ir(src);
+        IRFunction *f = find_ir_func(p, "main");
+        int ok = (p != NULL && f != NULL);
+        if (ok) {
+            /* Must have 3 CALL instructions to add */
+            int call_count = 0;
+            IRInstruction *calls[3];
+            for (int i = 0; i < f->instruction_count; i++) {
+                if (f->instructions[i]->opcode == IR_CALL &&
+                    strcmp(f->instructions[i]->src1.func.name, "add") == 0) {
+                    if (call_count < 3) calls[call_count] = f->instructions[i];
+                    call_count++;
+                }
+            }
+            ok = (call_count == 3);
+            if (ok) {
+                /* Inner calls occur first, producing temps used as params for third call */
+                int t1 = calls[0]->dst.temp_id;
+                int t2 = calls[1]->dst.temp_id;
+                int p1_found = 0, p2_found = 0;
+                for (int i = 0; i < f->instruction_count; i++) {
+                    if (f->instructions[i]->opcode == IR_PARAM &&
+                        f->instructions[i]->src1.kind == IR_OPERAND_TEMP &&
+                        f->instructions[i]->src1.temp_id == t1) {
+                        p1_found = 1;
+                    }
+                    if (p1_found && f->instructions[i]->opcode == IR_PARAM &&
+                        f->instructions[i]->src1.kind == IR_OPERAND_TEMP &&
+                        f->instructions[i]->src1.temp_id == t2) {
+                        p2_found = 1;
+                    }
+                }
+                ok = (p1_found && p2_found);
+            }
+        }
+        assert_test(ok, "51. Nested Function Call Evaluation & Param Ordering");
+        if (p) ir_free(p);
+    }
+
+    /* Test 52: Invalid Input Pipeline Isolation */
+    {
+        /* Lexical error */
+        IRProgram *p_lex = compile_to_ir("int main() { @ return 0; }");
+        int ok_lex = (p_lex == NULL);
+
+        /* Syntax error */
+        IRProgram *p_syn = compile_to_ir("int main() { int x = ; return 0; }");
+        int ok_syn = (p_syn == NULL);
+
+        /* Semantic error */
+        IRProgram *p_sem = compile_to_ir("int main() { int x = \"str\"; return 0; }");
+        int ok_sem = (p_sem == NULL);
+
+        assert_test(ok_lex && ok_syn && ok_sem, "52. Invalid Input Pipeline Isolation");
+    }
+
+    /* Test 53: Chained Assignment Memory Safety & Right Associativity */
+    {
+        const char *src =
+            "int main() {\n"
+            "    int a;\n"
+            "    int b;\n"
+            "    int c;\n"
+            "    a = b = c = 42;\n"
+            "    return a;\n"
+            "}\n";
+        IRProgram *p = compile_to_ir(src);
+        IRFunction *f = find_ir_func(p, "main");
+        int ok = (p != NULL && f != NULL);
+        if (ok) {
+            /* Moves must occur in sequence: c = 42, b = c, a = b */
+            int found_c = 0, found_b = 0, found_a = 0;
+            for (int i = 0; i < f->instruction_count; i++) {
+                if (f->instructions[i]->opcode == IR_MOVE) {
+                    if (!found_c && strcmp(f->instructions[i]->dst.var.name, "c") == 0 &&
+                        f->instructions[i]->src1.int_val == 42) {
+                        found_c = 1;
+                    } else if (found_c && !found_b && strcmp(f->instructions[i]->dst.var.name, "b") == 0 &&
+                               strcmp(f->instructions[i]->src1.var.name, "c") == 0) {
+                        found_b = 1;
+                    } else if (found_b && !found_a && strcmp(f->instructions[i]->dst.var.name, "a") == 0 &&
+                               strcmp(f->instructions[i]->src1.var.name, "b") == 0) {
+                        found_a = 1;
+                    }
+                }
+            }
+            ok = (found_c && found_b && found_a);
+        }
+        assert_test(ok, "53. Chained Assignment Memory Safety & Right Associativity");
+        if (p) ir_free(p);
+    }
+
+    /* Test 54: Array Compound Assignment Side-Effect Integrity */
+    {
+        const char *src =
+            "int main() {\n"
+            "    int arr[5];\n"
+            "    int i = 1;\n"
+            "    arr[i + 1] += 10;\n"
+            "    return arr[2];\n"
+            "}\n";
+        IRProgram *p = compile_to_ir(src);
+        IRFunction *f = find_ir_func(p, "main");
+        int ok = (p != NULL && f != NULL);
+        if (ok) {
+            /* Index expression (i + 1) should be evaluated ONCE into a temp t_idx */
+            /* t_idx is then reused in both ARRAY_LOAD and ARRAY_STORE */
+            int add_count = 0;
+            int load_idx = -1, store_idx = -1;
+            int t_idx_id = -1;
+            for (int i = 0; i < f->instruction_count; i++) {
+                if (f->instructions[i]->opcode == IR_ADD) {
+                    if (add_count == 0) {
+                        t_idx_id = f->instructions[i]->dst.temp_id;
+                    }
+                    add_count++;
+                }
+                if (f->instructions[i]->opcode == IR_ARRAY_LOAD && load_idx == -1) {
+                    load_idx = i;
+                }
+                if (f->instructions[i]->opcode == IR_ARRAY_STORE && store_idx == -1) {
+                    store_idx = i;
+                }
+            }
+            /* add_count == 2 (one for i + 1, one for arr[..] + 10) */
+            ok = (add_count == 2 && load_idx != -1 && store_idx != -1 &&
+                  load_idx < store_idx &&
+                  f->instructions[load_idx]->src2.temp_id == t_idx_id &&
+                  f->instructions[store_idx]->src1.temp_id == t_idx_id);
+        }
+        assert_test(ok, "54. Array Compound Assignment Side-Effect Integrity");
+        if (p) ir_free(p);
+    }
+
     printf("\nAST -> IR Lowering Test Results: %d / %d tests passed\n", passed_tests, total_tests);
     return (passed_tests == total_tests) ? 0 : 1;
 }

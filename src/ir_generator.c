@@ -227,13 +227,13 @@ static IROperand ir_gen_expression(IRGenerator *gen, const ASTNode *expr) {
                     IROperand lhs_op = ir_gen_expression(gen, lhs);
                     IROperand rhs_op = ir_gen_expression(gen, rhs);
                     emit(gen, ir_instruction_create(IR_MOVE, lhs_op, rhs_op, ir_operand_none(), expr->line, expr->column));
-                    return lhs_op;
+                    return ir_operand_copy(&lhs_op);
                 } else if (lhs->kind == AST_ARRAY_ACCESS) {
                     IROperand arr_op = ir_gen_expression(gen, lhs->data.array_access.array_expr);
                     IROperand idx_op = ir_gen_expression(gen, lhs->data.array_access.index_expr);
                     IROperand rhs_op = ir_gen_expression(gen, rhs);
                     emit(gen, ir_instruction_create(IR_ARRAY_STORE, arr_op, idx_op, rhs_op, expr->line, expr->column));
-                    return rhs_op;
+                    return ir_operand_copy(&rhs_op);
                 }
             } else {
                 /* Compound assignment (+=, -=, *=, /=, %=) */
@@ -242,14 +242,14 @@ static IROperand ir_gen_expression(IRGenerator *gen, const ASTNode *expr) {
                     IROperand lhs_op = ir_gen_expression(gen, lhs);
                     IROperand rhs_op = ir_gen_expression(gen, rhs);
                     IROperand tmp = gen_temp(gen, lhs_op.type);
-                    emit(gen, ir_instruction_create(arith_op, tmp, lhs_op, rhs_op, expr->line, expr->column));
+                    emit(gen, ir_instruction_create(arith_op, tmp, ir_operand_copy(&lhs_op), rhs_op, expr->line, expr->column));
                     emit(gen, ir_instruction_create(IR_MOVE, lhs_op, tmp, ir_operand_none(), expr->line, expr->column));
-                    return lhs_op;
+                    return ir_operand_copy(&lhs_op);
                 } else if (lhs->kind == AST_ARRAY_ACCESS) {
                     IROperand arr_op = ir_gen_expression(gen, lhs->data.array_access.array_expr);
                     IROperand idx_op = ir_gen_expression(gen, lhs->data.array_access.index_expr);
                     IROperand old_val = gen_temp(gen, arr_op.type);
-                    emit(gen, ir_instruction_create(IR_ARRAY_LOAD, old_val, arr_op, idx_op, expr->line, expr->column));
+                    emit(gen, ir_instruction_create(IR_ARRAY_LOAD, old_val, ir_operand_copy(&arr_op), ir_operand_copy(&idx_op), expr->line, expr->column));
                     IROperand rhs_op = ir_gen_expression(gen, rhs);
                     IROperand res = gen_temp(gen, arr_op.type);
                     emit(gen, ir_instruction_create(arith_op, res, old_val, rhs_op, expr->line, expr->column));
@@ -371,14 +371,14 @@ static IROperand ir_gen_expression(IRGenerator *gen, const ASTNode *expr) {
                                     ir_operand_const_float(1.0) : ir_operand_const_int(1);
                     if (is_postfix) {
                         IROperand t_old = gen_temp(gen, var_op.type);
-                        emit(gen, ir_instruction_create(IR_MOVE, t_old, var_op, ir_operand_none(), expr->line, expr->column));
+                        emit(gen, ir_instruction_create(IR_MOVE, t_old, ir_operand_copy(&var_op), ir_operand_none(), expr->line, expr->column));
                         IROperand t_new = gen_temp(gen, var_op.type);
-                        emit(gen, ir_instruction_create(step_op, t_new, var_op, one, expr->line, expr->column));
+                        emit(gen, ir_instruction_create(step_op, t_new, ir_operand_copy(&var_op), one, expr->line, expr->column));
                         emit(gen, ir_instruction_create(IR_MOVE, var_op, t_new, ir_operand_none(), expr->line, expr->column));
                         return t_old;
                     } else {
                         IROperand t_new = gen_temp(gen, var_op.type);
-                        emit(gen, ir_instruction_create(step_op, t_new, var_op, one, expr->line, expr->column));
+                        emit(gen, ir_instruction_create(step_op, t_new, ir_operand_copy(&var_op), one, expr->line, expr->column));
                         emit(gen, ir_instruction_create(IR_MOVE, var_op, t_new, ir_operand_none(), expr->line, expr->column));
                         return t_new;
                     }
@@ -386,7 +386,7 @@ static IROperand ir_gen_expression(IRGenerator *gen, const ASTNode *expr) {
                     IROperand arr_op = ir_gen_expression(gen, operand->data.array_access.array_expr);
                     IROperand idx_op = ir_gen_expression(gen, operand->data.array_access.index_expr);
                     IROperand t_old = gen_temp(gen, arr_op.type);
-                    emit(gen, ir_instruction_create(IR_ARRAY_LOAD, t_old, arr_op, idx_op, expr->line, expr->column));
+                    emit(gen, ir_instruction_create(IR_ARRAY_LOAD, t_old, ir_operand_copy(&arr_op), ir_operand_copy(&idx_op), expr->line, expr->column));
                     IROperand one = (arr_op.type == SEM_TYPE_FLOAT) ?
                                     ir_operand_const_float(1.0) : ir_operand_const_int(1);
                     IROperand t_new = gen_temp(gen, arr_op.type);
@@ -626,7 +626,8 @@ static void ir_gen_statement(IRGenerator *gen, const ASTNode *stmt) {
                 gen->current_scope = ir_gen_scope_create(gen->current_scope, gen->current_scope->level + 1);
                 ir_gen_statement(gen, stmt->data.for_stmt.init);
             } else if (stmt->data.for_stmt.init) {
-                ir_gen_expression(gen, stmt->data.for_stmt.init);
+                IROperand init_op = ir_gen_expression(gen, stmt->data.for_stmt.init);
+                ir_operand_free(&init_op);
             }
 
             int L_cond = gen_label(gen);
@@ -660,7 +661,8 @@ static void ir_gen_statement(IRGenerator *gen, const ASTNode *stmt) {
             if (stmt->data.for_stmt.update) {
                 emit(gen, ir_instruction_create(IR_LABEL, ir_operand_label(L_update),
                     ir_operand_none(), ir_operand_none(), stmt->line, stmt->column));
-                ir_gen_expression(gen, stmt->data.for_stmt.update);
+                IROperand upd_op = ir_gen_expression(gen, stmt->data.for_stmt.update);
+                ir_operand_free(&upd_op);
             }
 
             emit(gen, ir_instruction_create(IR_JUMP, ir_operand_none(),
@@ -708,9 +710,11 @@ static void ir_gen_statement(IRGenerator *gen, const ASTNode *stmt) {
             break;
         }
 
-        default:
-            ir_gen_expression(gen, stmt);
+        default: {
+            IROperand expr_op = ir_gen_expression(gen, stmt);
+            ir_operand_free(&expr_op);
             break;
+        }
     }
 }
 
@@ -718,6 +722,7 @@ static void ir_gen_statement(IRGenerator *gen, const ASTNode *stmt) {
  * Lowers a function definition AST node
  */
 static void ir_gen_function(IRGenerator *gen, const ASTNode *func_node) {
+    if (!gen || !func_node || func_node->kind != AST_FUNCTION) return;
     const char *name = func_node->data.function.name;
     SemType ret_t = sem_type_from_ast_type(func_node->data.function.return_type);
 
