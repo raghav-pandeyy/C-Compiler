@@ -1,4 +1,4 @@
-# C-Compiler by Raghav Pandey 24BCE0290
+# C-Compiler by Raghav Pandey 
 
 A complete compiler for a defined subset of the C programming language, implemented from scratch in C. The compiler performs lexical analysis, recursive-descent parsing, Abstract Syntax Tree (AST) construction, scoped symbol-table and type-system analysis, semantic validation, Three-Address Code (TAC) Intermediate Representation generation, runtime interpretation, and native x86-64 code generation.
 
